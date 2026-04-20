@@ -1,0 +1,112 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins: "*"
+            allowedMethods: "*"
+            allowedHeaders: "*"
+      default-filters:
+        - name: RequestRateLimiter
+          args:
+            redis-rate-limiter.replenishRate: 100
+            redis-rate-limiter.burstCapacity: 200
+            redis-rate-limiter.requestedTokens: 1
+      routes:
+        # Auth Service
+        - id: auth-service
+          uri: ${AUTH_SERVICE_URL:http://localhost:8081}
+          predicates:
+            - Path=/api/auth/**
+          filters:
+            - StripPrefix=0
+
+        # Aircraft Service
+        - id: aircraft-service
+          uri: ${AIRCRAFT_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/aircraft/**
+          filters:
+            - StripPrefix=0
+            - JwtAuthGatewayFilter
+
+        # Radar Service
+        - id: radar-service
+          uri: ${RADAR_SERVICE_URL:http://localhost:8083}
+          predicates:
+            - Path=/api/radar/**
+          filters:
+            - StripPrefix=0
+            - JwtAuthGatewayFilter
+
+        # Simulation Service
+        - id: simulation-service
+          uri: ${SIMULATION_SERVICE_URL:http://localhost:8084}
+          predicates:
+            - Path=/api/simulation/**
+          filters:
+            - StripPrefix=0
+            - JwtAuthGatewayFilter
+
+        # AI Prediction Service
+        - id: ai-prediction-service
+          uri: ${AI_SERVICE_URL:http://localhost:8085}
+          predicates:
+            - Path=/api/predictions/**
+          filters:
+            - StripPrefix=0
+            - JwtAuthGatewayFilter
+
+        # Combat Service
+        - id: combat-service
+          uri: ${COMBAT_SERVICE_URL:http://localhost:8086}
+          predicates:
+            - Path=/api/combat/**
+          filters:
+            - StripPrefix=0
+            - JwtAuthGatewayFilter
+
+        # Mission Service
+        - id: mission-service
+          uri: ${MISSION_SERVICE_URL:http://localhost:8087}
+          predicates:
+            - Path=/api/missions/**
+          filters:
+            - StripPrefix=0
+            - JwtAuthGatewayFilter
+
+        # WebSocket Gateway
+        - id: websocket-gateway
+          uri: ${WS_GATEWAY_URL:http://localhost:8088}
+          predicates:
+            - Path=/ws/**
+          filters:
+            - StripPrefix=0
+
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+
+jwt:
+  secret: ${JWT_SECRET:trinetra-super-secret-jwt-key-2024-distributed-system}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    org.springframework.cloud.gateway: INFO
+    com.trinetra: INFO

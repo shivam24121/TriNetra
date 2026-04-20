@@ -1,0 +1,28 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: simulation-service
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+
+simulation:
+  friendly-count: ${SIMULATION_FRIENDLY_COUNT:20}
+  enemy-count: ${SIMULATION_ENEMY_COUNT:10}
+  tick-ms: ${SIMULATION_TICK_MS:75}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    com.trinetra: INFO
+    com.trinetra.simulation.engine: WARN  # reduce tick noise

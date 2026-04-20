@@ -1,0 +1,36 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: radar-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/radar_db}
+    username: ${SPRING_DATASOURCE_USERNAME:trinetra}
+    password: ${SPRING_DATASOURCE_PASSWORD:trinetra123}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+
+simulation:
+  enemy-count: ${SIMULATION_ENEMY_COUNT:10}
+  spawn-interval-ms: 5000
+  radar-scan-ms: 100
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    com.trinetra: INFO
