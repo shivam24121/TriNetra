@@ -2,10 +2,10 @@
 // Shared TypeScript types for the Trinetra frontend
 // ═══════════════════════════════════════════════════════════════
 
-export type AircraftType = 'FIGHTER' | 'INTERCEPTOR' | 'BOMBER' | 'DRONE' | 'AWACS' | 'CARRIER' | 'DESTROYER' | 'FRIGATE' | 'SUBMARINE' | 'SAM_SITE';
-export type AircraftModel = 'SU-30MKI' | 'TEJAS' | 'RAFALE' | 'IL-76' | 'VIKRAMADITYA' | 'VISAKHAPATNAM' | 'SHIVALIK' | 'INS_ARIHANT' | 'AKASH_SAM';
+export type AircraftType = 'FIGHTER' | 'INTERCEPTOR' | 'BOMBER' | 'DRONE' | 'UAV' | 'AWACS' | 'CARRIER' | 'DESTROYER' | 'FRIGATE' | 'SUBMARINE' | 'SAM_SITE' | 'ROCKET';
+export type AircraftModel = 'SU-30MKI' | 'TEJAS' | 'RAFALE' | 'IL-76' | 'VIKRAMADITYA' | 'VISAKHAPATNAM' | 'SHIVALIK' | 'INS_ARIHANT' | 'AKASH_SAM' | 'HAROP' | 'RUSTOM_II' | 'BRAHMOS_LAUNCHER';
 export type AircraftStatus = 'ACTIVE' | 'PATROLLING' | 'ENGAGING' | 'RETURNING' | 'DESTROYED' | 'STATIONARY';
-export type EnemyType = 'F-16' | 'JF-17' | 'DRONE' | 'UNKNOWN_OBJECT';
+export type EnemyType = 'F-16' | 'JF-17' | 'DRONE' | 'BALLISTIC' | 'UNKNOWN_OBJECT';
 export type ThreatLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 export type MissionType = 'INTERCEPT' | 'PATROL' | 'ATTACK' | 'ESCORT';
 export type MissionStatus = 'CREATED' | 'ACTIVE' | 'COMPLETED' | 'FAILED';
@@ -96,8 +96,23 @@ export interface AuthResponse {
 
 export interface EventLogEntry {
   id: string;
-  type: 'AIRCRAFT' | 'RADAR' | 'COMBAT' | 'MISSION' | 'SYSTEM';
+  type: 'AIRCRAFT' | 'RADAR' | 'COMBAT' | 'MISSION' | 'SYSTEM' | 'ALERT';
   message: string;
   timestamp: number;
   severity: 'INFO' | 'WARNING' | 'CRITICAL';
+}
+
+// Active missile/rocket in flight
+export interface ActiveMissile {
+  id: string;
+  fromLat: number;
+  fromLng: number;
+  toLat: number;
+  toLng: number;
+  currentLat: number;
+  currentLng: number;
+  progress: number; // 0 to 1
+  type: 'AAM' | 'SAM' | 'BRAHMOS' | 'HAROP';
+  targetId: string;
+  launcherId: string;
 }

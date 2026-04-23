@@ -1,19 +1,22 @@
 import { useAircraftStore } from '../store/aircraftStore';
 import { useEnemyStore } from '../store/enemyStore';
-import { useMissionStore } from '../store/missionStore';
-import { AircraftTelemetry, EnemyAircraft, Mission, CombatEvent, EventLogEntry, AircraftModel, AircraftType } from '../types/types';
+import { AircraftTelemetry, EnemyAircraft, EventLogEntry, AircraftModel, AircraftType, ActiveMissile } from '../types/types';
 
 type EventCallback = (entry: EventLogEntry) => void;
+type MissileCallback = (missiles: ActiveMissile[]) => void;
 
 let eventCallbacks: EventCallback[] = [];
+let missileCallbacks: MissileCallback[] = [];
 let simInterval: number | null = null;
 let active = false;
 
 const lockedTargets = new Set<string>();
+const manualTargets = new Set<string>();
 
 const friendlies: AircraftTelemetry[] = [];
 const enemies: EnemyAircraft[] = [];
-const samSites: { id: string; lat: number; lng: number; range: number }[] = [];
+const missiles: ActiveMissile[] = [];
+const samSites: { id: string; lat: number; lng: number; range: number; model: string }[] = [];
 const stormRegions = [{ id: 'STORM-ALPHA', lat: 20.0, lng: 73.0, radius: 4.0 }];
 
 export const AIRBASES = [
@@ -41,154 +44,300 @@ export const NAVAL_BASES = [
   { name: 'Southern Command (Kochi)', lat: 9.94, lng: 76.27, inv: { CARRIER: 1, DESTROYER: 2, SUB: 1 } }
 ];
 
+// Auto-defense perimeter zones (lat/lng center + radius in degrees)
+const DEFENSE_PERIMETERS = [
+  { id: 'DELHI-SECTOR', lat: 28.6, lng: 77.2, radius: 4.0 },
+  { id: 'MUMBAI-SECTOR', lat: 19.0, lng: 72.8, radius: 4.0 },
+  { id: 'AMRITSAR-SECTOR', lat: 31.6, lng: 74.9, radius: 3.5 },
+  { id: 'JAISALMER-SECTOR', lat: 26.9, lng: 70.9, radius: 3.5 },
+];
+
+const ENEMY_SPAWN_ZONES = [
+  { lat: 33.5, lng: 71.0, dir: 130 },
+  { lat: 31.5, lng: 70.5, dir: 120 },
+  { lat: 29.0, lng: 69.5, dir: 110 },
+  { lat: 27.0, lng: 68.5, dir: 100 },
+  { lat: 35.0, lng: 80.0, dir: 200 },
+  { lat: 35.5, lng: 85.0, dir: 195 },
+  { lat: 34.0, lng: 90.0, dir: 220 },
+];
+
 const PILOT_NAMES = ["Wg Cdr Vivek", "Sqn Ldr Arora", "Flt Lt Rakesh", "Cmdr Singh", "Capt Menon", "Sq Ldr Das", "Wg Cdr Sharma", "Flt Lt Gupta", "Cp. Reddy", "Lt. Chawla"];
 function getRandomPilot() { return PILOT_NAMES[Math.floor(Math.random() * PILOT_NAMES.length)]; }
 
 let globalTick = 0;
 
-function notifyEvent(entry: EventLogEntry) {
-  eventCallbacks.forEach(cb => cb(entry));
+function notifyEvent(entry: EventLogEntry) { eventCallbacks.forEach(cb => cb(entry)); }
+function notifyMissiles() { missileCallbacks.forEach(cb => cb([...missiles])); }
+
+// ─── Heading calculator ────────────────────────────────────────────────────
+function headingTo(fromLat: number, fromLng: number, toLat: number, toLng: number): number {
+  const dy = toLng - fromLng;
+  const dx = fromLat - toLat;
+  return (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
 }
 
-// Helper to spawn specifics
-function spawnFriendly(callSign: string, model: AircraftModel, type: AircraftType, lat: number, lng: number, heading: number, speed: number, altitude=25000) {
+function spawnFriendly(callSign: string, model: AircraftModel, type: AircraftType, lat: number, lng: number, heading: number, speed: number, altitude = 25000) {
   const id = `BLU-${callSign}`;
   const isNaval = type === 'CARRIER' || type === 'DESTROYER' || type === 'FRIGATE' || type === 'SUBMARINE';
+  const isStatic = isNaval || type === 'SAM_SITE' || type === 'ROCKET';
   friendlies.push({
     id, aircraftId: id, timestamp: new Date().toISOString(),
     callSign, type, model, latitude: lat, longitude: lng,
-    altitude: type === 'SUBMARINE' ? -300 : altitude, speed, heading, fuelLevel: 100, 
-    status: isNaval || type === 'SAM_SITE' ? 'STATIONARY' : 'PATROLLING',
+    altitude: type === 'SUBMARINE' ? -300 : altitude, speed, heading, fuelLevel: 100,
+    status: isStatic ? 'STATIONARY' : 'PATROLLING',
     lockedHostileId: null,
-    pilotName: isNaval ? 'AUTO-BRIDGE' : getRandomPilot()
+    pilotName: isNaval ? 'AUTO-BRIDGE' : type === 'DRONE' || type === 'UAV' ? 'AI-CONTROL' : getRandomPilot()
   });
 }
 
-function spawnHostile(callSign: string, type: 'F-16' | 'JF-17' | 'DRONE', lat: number, lng: number, direction: number, speed: number) {
-  const id = `RED-${callSign}`;
-  enemies.push({
-    id, enemyId: id, type, enemyType: type,
-    latitude: lat, longitude: lng, altitude: type==='DRONE'? 5000 : 35000, 
-    speed, direction, threatLevel: type === 'DRONE' ? 'MEDIUM' : 'HIGH'
+function spawnHostile(callSign: string, type: 'F-16' | 'JF-17' | 'DRONE' | 'BALLISTIC', lat: number, lng: number, direction: number, speed: number) {
+  const id = `RED-${callSign}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const enemy: EnemyAircraft = {
+    id, enemyId: id, type: type as any, enemyType: type as any,
+    latitude: lat, longitude: lng,
+    altitude: type === 'DRONE' ? 3000 : type === 'BALLISTIC' ? 50000 : 32000,
+    speed, direction,
+    heading: direction,
+    threatLevel: type === 'BALLISTIC' ? 'CRITICAL' : type === 'DRONE' ? 'MEDIUM' : 'HIGH'
+  };
+  enemies.push(enemy);
+  useEnemyStore.getState().updateEnemy(enemy);
+}
+
+// ─── Launch a missile from launcher to target ──────────────────────────────
+function launchMissile(type: ActiveMissile['type'], launcherId: string, fromLat: number, fromLng: number, targetId: string, toLat: number, toLng: number) {
+  const m: ActiveMissile = {
+    id: `MSL-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    fromLat, fromLng, toLat, toLng,
+    currentLat: fromLat, currentLng: fromLng,
+    progress: 0, type, targetId, launcherId
+  };
+  missiles.push(m);
+  notifyMissiles();
+}
+
+// ─── AUTO-DEFENSE: scramble/fire when enemy enters standoff perimeter ────────
+function runAutoDefense() {
+  enemies.forEach(e => {
+    if (!useEnemyStore.getState().enemies.has(e.id)) return;
+    if (lockedTargets.has(e.id)) return; // already handled
+
+    // Check if enemy is inside any defense perimeter
+    const inPerimeter = DEFENSE_PERIMETERS.some(p => Math.hypot(e.latitude - p.lat, e.longitude - p.lng) < p.radius);
+    if (!inPerimeter) return;
+
+    // 1. Try SAM engagement first
+    const nearSAM = samSites.find(s => Math.hypot(e.latitude - s.lat, e.longitude - s.lng) < s.range + 1.5);
+    if (nearSAM && Math.random() < 0.15) {
+      launchMissile('SAM', nearSAM.id, nearSAM.lat, nearSAM.lng, e.id, e.latitude, e.longitude);
+      lockedTargets.add(e.id);
+      notifyEvent({ id: `adf-${globalTick}`, type: 'COMBAT', message: `🚀 AUTO-DEFENSE: ${nearSAM.id} fired SAM at ${e.enemyType} ${e.id}`, timestamp: Date.now(), severity: 'CRITICAL' });
+      return;
+    }
+
+    // 2. Try scramble available HAROP drone first (kamikaze)
+    const harop = friendlies.find(f => f.model === 'HAROP' && !f.lockedHostileId && f.status !== 'DESTROYED');
+    if (harop) {
+      harop.lockedHostileId = e.id;
+      harop.status = 'ENGAGING';
+      lockedTargets.add(e.id);
+      notifyEvent({ id: `hdr-${globalTick}`, type: 'COMBAT', message: `🔴 AUTO: HAROP drone vectored to intercept ${e.enemyType}`, timestamp: Date.now(), severity: 'CRITICAL' });
+      return;
+    }
+
+    // 3. Scramble nearest available fighter/interceptor
+    let closestFriendly: AircraftTelemetry | null = null;
+    let minDist = Infinity;
+    friendlies.forEach(f => {
+      if (f.lockedHostileId || f.status === 'STATIONARY' || f.type === 'SUBMARINE') return;
+      const d = Math.hypot(f.latitude - e.latitude, f.longitude - e.longitude);
+      if (d < minDist) { minDist = d; closestFriendly = f; }
+    });
+
+    if (closestFriendly) {
+      (closestFriendly as AircraftTelemetry).lockedHostileId = e.id;
+      (closestFriendly as AircraftTelemetry).status = 'ENGAGING';
+      lockedTargets.add(e.id);
+      notifyEvent({ id: `asc-${globalTick}`, type: 'COMBAT', message: `✈️ AUTO-SCRAMBLE: ${(closestFriendly as AircraftTelemetry).callSign} intercepting ${e.enemyType} entering defense zone!`, timestamp: Date.now(), severity: 'CRITICAL' });
+    }
   });
 }
 
 function initializeSimulation() {
   friendlies.length = 0;
   enemies.length = 0;
+  missiles.length = 0;
   samSites.length = 0;
   lockedTargets.clear();
+  manualTargets.clear();
 
   // ─── NAVAL ASSETS ───
-  spawnFriendly('VIKRAMADITYA', 'VIKRAMADITYA', 'CARRIER', 16.0, 68.0, 45, 30, 0); 
+  spawnFriendly('VIKRAMADITYA', 'VIKRAMADITYA', 'CARRIER', 16.0, 68.0, 90, 30, 0);
   spawnFriendly('VISAKHAPATNAM', 'VISAKHAPATNAM', 'DESTROYER', 14.0, 85.0, 45, 30, 0);
   spawnFriendly('SHIVALIK', 'SHIVALIK', 'FRIGATE', 5.0, 78.0, 90, 40, 0);
   spawnFriendly('ARIHANT-1', 'INS_ARIHANT', 'SUBMARINE', 12.0, 70.0, 180, 20, 0);
 
-  // ─── AIR ASSETS (Spawn explicitly at Airbases) ───
-  spawnFriendly('VPR-1', 'SU-30MKI', 'FIGHTER', AIRBASES[0].lat, AIRBASES[0].lng, 180, 900);
-  spawnFriendly('VPR-2', 'SU-30MKI', 'FIGHTER', AIRBASES[2].lat, AIRBASES[2].lng, 180, 900);
-  spawnFriendly('TJS-1', 'TEJAS', 'INTERCEPTOR', AIRBASES[10].lat, AIRBASES[10].lng, 270, 1100);
-  spawnFriendly('RFL-1', 'RAFALE', 'FIGHTER', AIRBASES[13].lat, AIRBASES[13].lng, 315, 1200);
+  // ─── AIR ASSETS ───
+  spawnFriendly('VPR-1', 'SU-30MKI', 'FIGHTER', AIRBASES[0].lat, AIRBASES[0].lng, 270, 900);
+  spawnFriendly('VPR-2', 'SU-30MKI', 'FIGHTER', AIRBASES[2].lat, AIRBASES[2].lng, 240, 900);
+  spawnFriendly('TJS-1', 'TEJAS', 'INTERCEPTOR', AIRBASES[10].lat, AIRBASES[10].lng, 315, 1100);
+  spawnFriendly('RFL-1', 'RAFALE', 'FIGHTER', AIRBASES[13].lat, AIRBASES[13].lng, 200, 1200);
+
+  // ─── DRONES & UAVs (Auto-defense assets) ───
+  spawnFriendly('HAROP-1', 'HAROP', 'DRONE', AIRBASES[1].lat, AIRBASES[1].lng, 270, 600, 8000);
+  spawnFriendly('HAROP-2', 'HAROP', 'DRONE', AIRBASES[9].lat, AIRBASES[9].lng, 300, 600, 8000);
+  spawnFriendly('RUSTOM-1', 'RUSTOM_II', 'UAV', AIRBASES[3].lat, AIRBASES[3].lng, 90, 220, 6000);
+  spawnFriendly('RUSTOM-2', 'RUSTOM_II', 'UAV', AIRBASES[4].lat, AIRBASES[4].lng, 180, 220, 6000);
+
+  // ─── BRAHMOS SITES ───
+  spawnFriendly('BRAHMOS-W', 'BRAHMOS_LAUNCHER', 'ROCKET', 30.5, 75.5, 0, 0, 0);
+  spawnFriendly('BRAHMOS-N', 'BRAHMOS_LAUNCHER', 'ROCKET', 27.0, 77.0, 0, 0, 0);
 
   // ─── SAM SITES ───
-  samSites.push({ id: 'SAM-DELHI', lat: 28.6139, lng: 77.2090, range: 2.5 });
-  samSites.push({ id: 'SAM-MUMBAI', lat: 19.0760, lng: 72.8777, range: 2.5 });
+  samSites.push({ id: 'AKASH-DELHI', lat: 28.6139, lng: 77.2090, range: 3.0, model: 'AKASH' });
+  samSites.push({ id: 'AKASH-MUMBAI', lat: 19.0760, lng: 72.8777, range: 3.0, model: 'AKASH' });
+  samSites.push({ id: 'AKASH-AMRITSAR', lat: 31.6, lng: 74.9, range: 2.5, model: 'AKASH' });
+  samSites.push({ id: 'S400-DELHI', lat: 28.9, lng: 77.0, range: 5.0, model: 'S-400' });
 
-  // Initial Store Load
+  // Load stores
   friendlies.forEach(f => useAircraftStore.getState().updateTelemetry(f));
   enemies.forEach(e => useEnemyStore.getState().updateEnemy(e));
+
+  // Seed initial enemies immediately
+  const z0 = ENEMY_SPAWN_ZONES[0]; spawnHostile('INIT-F16-A', 'F-16', z0.lat, z0.lng, z0.dir, 0.8);
+  const z1 = ENEMY_SPAWN_ZONES[1]; spawnHostile('INIT-JF17-A', 'JF-17', z1.lat, z1.lng, z1.dir, 0.7);
+  const z4 = ENEMY_SPAWN_ZONES[4]; spawnHostile('INIT-DRN-1', 'DRONE', z4.lat + 0.3, z4.lng, z4.dir, 0.35);
+  spawnHostile('INIT-DRN-2', 'DRONE', z4.lat - 0.3, z4.lng + 0.2, z4.dir + 10, 0.35);
 }
 
-export const websocketService = {
-  connect: (wsUrl: string) => {
-    if (active) return;
-    active = true;
-    console.log('[TRINETRA ADVANCED RTS SYSTEM] Connected');
+const SPEED_FACTOR = 0.003;
 
-    initializeSimulation();
+function tickLoop() {
+  globalTick++;
 
-    simInterval = window.setInterval(() => {
-      globalTick++;
-
-      // Aggressive Enemy auto-spawner (Every 40 ticks = 6 seconds)
-      if (globalTick % 50 === 0) {
-        spawnHostile(`F16-WAVE-${globalTick}`, 'F-16', 33.0 + Math.random(), 72.0 + Math.random()*2, 135, 1000);
+  // ─── ENEMY SPAWNING ───────────────────────────────────────
+      if (globalTick % 170 === 0) {
+        const z = ENEMY_SPAWN_ZONES[Math.floor(Math.random() * 4)];
+        spawnHostile(`F16-${globalTick}`, 'F-16', z.lat + (Math.random() - 0.5), z.lng + (Math.random() - 0.5), z.dir, 0.8);
+        notifyEvent({ id: `spn-${globalTick}`, type: 'ALERT', message: `⚠️ RADAR: F-16 detected crossing LOC`, timestamp: Date.now(), severity: 'CRITICAL' });
       }
-      if (globalTick % 80 === 0) {
-        spawnHostile(`JF17-ATK-${globalTick}`, 'JF-17', 29.0 + Math.random(), 69.0 + Math.random(), 100, 950);
+      if (globalTick % 135 === 0) {
+        const z = ENEMY_SPAWN_ZONES[Math.floor(Math.random() * 4)];
+        spawnHostile(`JF17-${globalTick}`, 'JF-17', z.lat + (Math.random() - 0.5), z.lng + (Math.random() - 0.5), z.dir + 10, 0.7);
+        notifyEvent({ id: `spn2-${globalTick}`, type: 'ALERT', message: `⚠️ RADAR: JF-17 Thunder inbound!`, timestamp: Date.now(), severity: 'CRITICAL' });
       }
-      if (globalTick % 100 === 0) {
-        // Massive drone swarm injections
-        const droneGroupLat = 26.0 + Math.random()*2;
-        const droneGroupLng = 67.0 + Math.random();
-        for(let i=0; i<4; i++) spawnHostile(`DRN-SWRM-${globalTick}-${i}`, 'DRONE', droneGroupLat + Math.random()*0.4, droneGroupLng + Math.random()*0.4, 90, 400);
+      if (globalTick % 300 === 0) {
+        const z = ENEMY_SPAWN_ZONES[Math.floor(Math.random() * ENEMY_SPAWN_ZONES.length)];
+        const swarmSize = 3 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < swarmSize; i++) {
+          spawnHostile(`DRN-${globalTick}-${i}`, 'DRONE', z.lat + (Math.random() - 0.5) * 0.8, z.lng + (Math.random() - 0.5) * 0.8, z.dir + (Math.random() - 0.5) * 20, 0.35);
+        }
+        notifyEvent({ id: `drn-${globalTick}`, type: 'ALERT', message: `🔴 ALERT: Drone swarm (${swarmSize}) penetrating airspace!`, timestamp: Date.now(), severity: 'CRITICAL' });
       }
 
-      // ─── PROCESS HOSTILES ───
-      enemies.forEach((e) => {
+      // ─── AUTO-DEFENSE ─────────────────────────────────────────
+      if (globalTick % 8 === 0) runAutoDefense();
+
+      // ─── PROCESS MISSILES ────────────────────────────────────
+      const toRemoveMissiles: string[] = [];
+      missiles.forEach(m => {
+        m.progress += 0.025; // speed of missile travel
+        m.currentLat = m.fromLat + (m.toLat - m.fromLat) * m.progress;
+        m.currentLng = m.fromLng + (m.toLng - m.fromLng) * m.progress;
+
+        if (m.progress >= 1.0) {
+          toRemoveMissiles.push(m.id);
+          // Hit check
+          const tgt = useEnemyStore.getState().enemies.get(m.targetId);
+          if (tgt) {
+            notifyEvent({ id: `hit-${m.id}`, type: 'COMBAT', message: `💥 ${m.type} IMPACT: ${tgt.enemyType} ${m.targetId} destroyed!`, timestamp: Date.now(), severity: 'INFO' });
+            useEnemyStore.getState().removeEnemy(m.targetId);
+            lockedTargets.delete(m.targetId);
+            manualTargets.delete(m.targetId);
+          }
+        }
+      });
+      toRemoveMissiles.forEach(id => { const i = missiles.findIndex(m => m.id === id); if (i !== -1) missiles.splice(i, 1); });
+      if (toRemoveMissiles.length > 0) notifyMissiles();
+
+      // ─── PROCESS HOSTILES ─────────────────────────────────────
+      const toRemoveEnemies: string[] = [];
+      enemies.forEach(e => {
         if (!useEnemyStore.getState().enemies.has(e.id)) return;
-        
-        const isDrone = e.type === 'DRONE';
-        const rad = (e.direction * Math.PI) / 180;
-        const normalizedSpeed = e.speed / 100000;
-        
-        e.latitude -= Math.cos(rad) * normalizedSpeed * 2;
-        e.longitude += Math.sin(rad) * normalizedSpeed * 2; 
 
-        // Bounce
-        if (e.latitude < 10 || e.longitude > 90) e.direction = (e.direction + 180) % 360;
+        // Steer toward India interior
+        const targetLat = 22.0 + (Math.random() - 0.5) * 4;
+        const targetLng = 77.0 + (Math.random() - 0.5) * 4;
+        const steerAngle = headingTo(e.latitude, e.longitude, targetLat, targetLng);
+        const angleDiff = ((steerAngle - e.direction + 540) % 360) - 180;
+        e.direction = (e.direction + angleDiff * 0.04 + 360) % 360;
+        e.heading = e.direction; // face direction of travel
+
+        const spd = (e.speed > 0 ? e.speed : 0.5) * SPEED_FACTOR;
+        const rad = (e.direction * Math.PI) / 180;
+        e.latitude -= Math.cos(rad) * spd;
+        e.longitude += Math.sin(rad) * spd;
+
+        if (e.latitude < 6 || e.latitude > 38 || e.longitude < 62 || e.longitude > 98) {
+          toRemoveEnemies.push(e.id);
+          return;
+        }
 
         useEnemyStore.getState().updateEnemy(e);
-        
-        // Predict trajectory
+
+        // Prediction path for enemy
         const path = [];
-        let rLat = e.latitude;
-        let rLng = e.longitude;
-        for(let i=0; i<6; i++) {
-          rLat -= Math.cos(rad) * normalizedSpeed * 15;
-          rLng += Math.sin(rad) * normalizedSpeed * 15;
+        let rLat = e.latitude, rLng = e.longitude;
+        for (let i = 0; i < 6; i++) {
+          rLat -= Math.cos(rad) * spd * 12;
+          rLng += Math.sin(rad) * spd * 12;
           path.push({ latitude: rLat, longitude: rLng, altitude: e.altitude, timestamp: new Date().toISOString() as any });
         }
         useEnemyStore.getState().updatePrediction(e.id, path);
 
-        // Ground SAM Engagements
+        // SAM range auto-fire
         samSites.forEach(sam => {
           const dist = Math.hypot(e.latitude - sam.lat, e.longitude - sam.lng);
-          if (dist < sam.range) { 
-            if (Math.random() < 0.05) { 
-              notifyEvent({ id: `sam-${globalTick}`, type: 'COMBAT', message: `💥 AUTO-FIRE: ${sam.id} neutralized ${e.id}!`, timestamp: Date.now(), severity: 'INFO' });
-              useEnemyStore.getState().removeEnemy(e.id);
-            }
+          if (dist < sam.range && !lockedTargets.has(e.id) && Math.random() < 0.03) {
+            launchMissile('SAM', sam.id, sam.lat, sam.lng, e.id, e.latitude, e.longitude);
+            lockedTargets.add(e.id);
+            notifyEvent({ id: `sam-${globalTick}`, type: 'COMBAT', message: `🚀 ${sam.id} (${sam.model}) fired on ${e.enemyType}`, timestamp: Date.now(), severity: 'INFO' });
           }
         });
       });
+      toRemoveEnemies.forEach(id => {
+        useEnemyStore.getState().removeEnemy(id);
+        const i = enemies.findIndex(e => e.id === id);
+        if (i !== -1) enemies.splice(i, 1);
+      });
 
-      // ─── PROCESS FRIENDLIES (INTERCEPTION & WEATHER) ───
+      // ─── PROCESS FRIENDLIES ──────────────────────────────────
       friendlies.forEach(f => {
-        if(f.status === 'STATIONARY') {
-          useAircraftStore.getState().updateTelemetry(f);
-          return;
-        }
+        if (f.status === 'STATIONARY') { useAircraftStore.getState().updateTelemetry(f); return; }
 
         let currentSpeed = f.speed;
-
-        // Weather Dynamics
         stormRegions.forEach(storm => {
-          if (Math.hypot(f.latitude - storm.lat, f.longitude - storm.lng) < storm.radius) {
-            currentSpeed *= 0.3; 
-          }
+          if (Math.hypot(f.latitude - storm.lat, f.longitude - storm.lng) < storm.radius) currentSpeed *= 0.3;
         });
 
-        // Intercept Logic (1-to-1 Locks)
-        if (f.type !== 'BOMBER' && f.type !== 'AWACS' && f.type !== 'SUBMARINE') {
+        if (f.type !== 'SUBMARINE') {
           if (!f.lockedHostileId && globalTick > 20) {
-            const tgt = enemies.find(e => useEnemyStore.getState().enemies.has(e.id) && !lockedTargets.has(e.id));
-            if (tgt) {
+            // Find closest unlocked enemy
+            let tgt: EnemyAircraft | undefined;
+            let minD = Infinity;
+            enemies.forEach(e => {
+              if (useEnemyStore.getState().enemies.has(e.id) && !lockedTargets.has(e.id)) {
+                const d = Math.hypot(f.latitude - e.latitude, f.longitude - e.longitude);
+                if (d < minD) { minD = d; tgt = e; }
+              }
+            });
+            // Only auto-engage if within 8 degrees (standoff range)
+            if (tgt && minD < 8) {
               f.lockedHostileId = tgt.id;
               f.status = 'ENGAGING';
               lockedTargets.add(tgt.id);
-              notifyEvent({ id: `lck-${f.id}-${globalTick}`, type: 'MISSION', message: `🎯 LOCK ACQUIRED: ${f.callSign} (${f.pilotName}) engaging ${tgt.id}.`, timestamp: Date.now(), severity: 'INFO' });
+              notifyEvent({ id: `lck-${f.id}-${globalTick}`, type: 'MISSION', message: `🎯 ${f.callSign} engaging ${tgt.enemyType} ${tgt.id}`, timestamp: Date.now(), severity: 'INFO' });
             }
           }
 
@@ -196,56 +345,82 @@ export const websocketService = {
             const tgtStore = useEnemyStore.getState().enemies.get(f.lockedHostileId);
             if (!tgtStore) {
               lockedTargets.delete(f.lockedHostileId);
+              manualTargets.delete(f.lockedHostileId);
               f.lockedHostileId = null;
               f.status = 'PATROLLING';
             } else {
-              const dy = tgtStore.longitude - f.longitude;
-              const dx = f.latitude - tgtStore.latitude; 
-              f.heading = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
-
+              // Face toward enemy
+              f.heading = headingTo(f.latitude, f.longitude, tgtStore.latitude, tgtStore.longitude);
               const dist = Math.hypot(f.latitude - tgtStore.latitude, f.longitude - tgtStore.longitude);
-              if (dist < 0.5 && Math.random() < 0.1) {
-                notifyEvent({ id: `kll-${f.id}-${globalTick}`, type: 'COMBAT', message: `💥 AIR-TO-AIR: ${f.callSign} splashed ${tgtStore.id}!`, timestamp: Date.now(), severity: 'INFO' });
-                useEnemyStore.getState().removeEnemy(tgtStore.id);
-                lockedTargets.delete(tgtStore.id);
-                f.lockedHostileId = null;
-                f.status = 'PATROLLING';
+
+              // Fire missile when close enough
+              if (dist < 3.0 && Math.random() < 0.04) {
+                const mType = f.model === 'HAROP' ? 'HAROP' : f.model === 'BRAHMOS_LAUNCHER' ? 'BRAHMOS' : 'AAM';
+                launchMissile(mType, f.id, f.latitude, f.longitude, tgtStore.id, tgtStore.latitude, tgtStore.longitude);
+                notifyEvent({ id: `msl-${globalTick}`, type: 'COMBAT', message: `🚀 ${f.callSign} fired ${mType} at ${tgtStore.enemyType}!`, timestamp: Date.now(), severity: 'INFO' });
+                // HAROP does kamikaze — destroy self
+                if (f.model === 'HAROP') {
+                  f.status = 'DESTROYED';
+                  lockedTargets.delete(f.lockedHostileId);
+                  f.lockedHostileId = null;
+                  notifyEvent({ id: `hkm-${globalTick}`, type: 'COMBAT', message: `💥 HAROP ${f.callSign} kamikaze strike executed!`, timestamp: Date.now(), severity: 'INFO' });
+                }
               }
             }
           }
         }
 
         // Move
-        const rad = (f.heading * Math.PI) / 180;
-        const speedMultiplier = currentSpeed / 100000;
-        f.latitude += Math.cos(rad) * speedMultiplier * 2;
-        f.longitude += Math.sin(rad) * speedMultiplier * 2;
-        
-        if (!f.lockedHostileId && (f.latitude > 35 || f.latitude < 5 || f.longitude > 97 || f.longitude < 68)) {
-          f.heading = (f.heading + 180) % 360;
-        }
-        
-        // Friendly Prediction Logic (Forward path)
-        const fPath = [];
-        let frLat = f.latitude;
-        let frLng = f.longitude;
-        for(let i=0; i<6; i++) {
-          frLat += Math.cos(rad) * speedMultiplier * 20;
-          frLng += Math.sin(rad) * speedMultiplier * 20;
-          fPath.push({ latitude: frLat, longitude: frLng, altitude: f.altitude, timestamp: new Date().toISOString() as any });
+        if (f.status !== 'DESTROYED') {
+          const rad = (f.heading * Math.PI) / 180;
+          const spd = (currentSpeed / 1000) * SPEED_FACTOR;
+          f.latitude += Math.cos(rad) * spd;
+          f.longitude += Math.sin(rad) * spd;
+
+          // Reverse if out of bounds and no target
+          if (!f.lockedHostileId && (f.latitude > 36 || f.latitude < 5 || f.longitude > 97 || f.longitude < 65)) {
+            f.heading = (f.heading + 180) % 360;
+          }
         }
 
-        // Extend update to push to aircraft custom prediction if we wanted. (Using Redux/Zustand is complex for friendlies without changing state. To keep it simple, we don't store friendly paths unless we really want to. The request said "predicted flight part shoild also be there". Wait, the Map can just draw a leading SVG line if we pass speed/heading! We don't need to put it in state.)
-        
-        useAircraftStore.getState().updateTelemetry({...f, timestamp: new Date().toISOString()});
+        useAircraftStore.getState().updateTelemetry({ ...f, timestamp: new Date().toISOString() });
       });
 
-    }, 150);
+  // Notify missile state every tick
+  if (missiles.length > 0) notifyMissiles();
+}
+
+export const websocketService = {
+  connect: (_wsUrl: string) => {
+    if (active) return;
+    active = true;
+    initializeSimulation();
+    if (!simInterval) simInterval = window.setInterval(tickLoop, 150);
   },
 
-  disconnect: () => {
-    active = false;
-    if (simInterval) clearInterval(simInterval);
+  disconnect: () => { active = false; if (simInterval) { clearInterval(simInterval); simInterval = null; } },
+
+  pause: () => {
+    if (simInterval) {
+      clearInterval(simInterval);
+      simInterval = null;
+    }
+  },
+
+  resume: () => {
+    if (active && !simInterval) {
+      simInterval = window.setInterval(tickLoop, 150);
+    }
+  },
+
+  reset: () => {
+    globalTick = 0;
+    // Clear Zustand stores
+    Object.keys(useAircraftStore.getState().aircraft).forEach(k => useAircraftStore.getState().aircraft.clear());
+    useEnemyStore.getState().enemies.forEach(e => useEnemyStore.getState().removeEnemy(e.id));
+    useEnemyStore.getState().predictions.clear();
+    
+    initializeSimulation();
   },
 
   onEvent: (callback: EventCallback) => {
@@ -253,42 +428,82 @@ export const websocketService = {
     return () => { eventCallbacks = eventCallbacks.filter(cb => cb !== callback); };
   },
 
+  onMissiles: (callback: MissileCallback) => {
+    missileCallbacks.push(callback);
+    return () => { missileCallbacks = missileCallbacks.filter(cb => cb !== callback); };
+  },
+
   isConnected: () => active,
+
+  targetEnemy: (enemyId: string) => {
+    manualTargets.add(enemyId);
+    const tgt = enemies.find(e => e.id === enemyId);
+    if (!tgt) return;
+    // Prioritize: BRAHMOS if available, else nearest fighter
+    const brahmos = friendlies.find(f => f.model === 'BRAHMOS_LAUNCHER' && !f.lockedHostileId);
+    if (brahmos) {
+      launchMissile('BRAHMOS', brahmos.id, brahmos.latitude, brahmos.longitude, tgt.id, tgt.latitude, tgt.longitude);
+      lockedTargets.add(enemyId);
+      notifyEvent({ id: `bh-${Date.now()}`, type: 'COMBAT', message: `🚀 MANUAL: BrahMos fired at ${tgt.enemyType} ${tgt.id}!`, timestamp: Date.now(), severity: 'CRITICAL' });
+      return;
+    }
+    let available: AircraftTelemetry | null = null;
+    let minD = Infinity;
+    friendlies.forEach(f => {
+      if (f.lockedHostileId || f.status === 'STATIONARY' || f.type === 'SUBMARINE') return;
+      const d = Math.hypot(f.latitude - tgt.latitude, f.longitude - tgt.longitude);
+      if (d < minD) { minD = d; available = f; }
+    });
+    if (available) {
+      (available as AircraftTelemetry).lockedHostileId = tgt.id;
+      (available as AircraftTelemetry).status = 'ENGAGING';
+      lockedTargets.add(tgt.id);
+      notifyEvent({ id: `mnt-${Date.now()}`, type: 'MISSION', message: `🎯 MANUAL: ${(available as AircraftTelemetry).callSign} vectored on ${tgt.enemyType}`, timestamp: Date.now(), severity: 'INFO' });
+    } else {
+      notifyEvent({ id: `mnt-${Date.now()}`, type: 'ALERT', message: `⚠️ All interceptors engaged! BrahMos launchers on standby.`, timestamp: Date.now(), severity: 'CRITICAL' });
+    }
+  },
 
   deployAsset: (kind: AircraftModel, reqLat: number, reqLng: number) => {
     if (kind === 'AKASH_SAM') {
-        const id = `SAM-B${samSites.length + 1}`;
-        samSites.push({ id, lat: reqLat, lng: reqLng, range: 2.0 });
-        notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ COMM: Air Defense deployed directly at sector ${reqLat.toFixed(2)}, ${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
-        return;
-    } 
-    
+      const id = `AKASH-${samSites.length + 1}`;
+      samSites.push({ id, lat: reqLat, lng: reqLng, range: 2.5, model: 'AKASH' });
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ AKASH SAM battery ${id} deployed at ${reqLat.toFixed(2)},${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
+      return;
+    }
+    if (kind === 'BRAHMOS_LAUNCHER') {
+      spawnFriendly(`BRAHMOS-${friendlies.length}`, kind, 'ROCKET', reqLat, reqLng, 0, 0);
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ BrahMos launcher deployed at ${reqLat.toFixed(2)},${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
+      return;
+    }
+    if (kind === 'HAROP') {
+      spawnFriendly(`HAROP-${friendlies.length}`, kind, 'DRONE', reqLat, reqLng, Math.random() * 360, 600, 8000);
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ HAROP kamikaze drone launched from ${reqLat.toFixed(2)},${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
+      return;
+    }
+    if (kind === 'RUSTOM_II') {
+      spawnFriendly(`RUSTOM-${friendlies.length}`, kind, 'UAV', reqLat, reqLng, Math.random() * 360, 220, 6000);
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ Rustom-II UAV deployed for surveillance`, timestamp: Date.now(), severity: 'INFO' });
+      return;
+    }
     if (kind === 'INS_ARIHANT') {
-        spawnFriendly(`ARIHANT-${friendlies.length+1}`, kind, 'SUBMARINE', reqLat, reqLng, 180, 20);
-        notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ COMM: Naval Submarine Command issued for insertion at ${reqLat.toFixed(2)}, ${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
-        return;
+      spawnFriendly(`ARIHANT-${friendlies.length + 1}`, kind, 'SUBMARINE', reqLat, reqLng, 180, 20);
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ Submarine inserted at ${reqLat.toFixed(2)},${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
+      return;
     }
-
     if (kind === 'VIKRAMADITYA') {
-        // Snap to nearest Naval base or allow free ocean drop
-        spawnFriendly(`CVBG-${friendlies.length+1}`, kind, 'CARRIER', reqLat, reqLng, 90, 30);
-        notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ COMM: Carrier Strike Group deployed at ${reqLat.toFixed(2)}, ${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
-        return;
+      spawnFriendly(`CVBG-${friendlies.length + 1}`, kind, 'CARRIER', reqLat, reqLng, 90, 30);
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ Carrier Strike Group deployed`, timestamp: Date.now(), severity: 'INFO' });
+      return;
     }
-    
-    // Nearest Airbase Snap calculation
-    let closestBase = AIRBASES[0];
-    let minD = Infinity;
-    AIRBASES.forEach(base => {
-        const d = Math.hypot(base.lat - reqLat, base.lng - reqLng);
-        if (d < minD) { minD = d; closestBase = base; }
-    });
 
-    const speed = kind === 'SU-30MKI' ? 900 : kind === 'TEJAS' ? 1100 : kind === 'RAFALE' ? 1200 : 0;
-    spawnFriendly(`DPLY-${friendlies.length+1}`, kind, 'FIGHTER', closestBase.lat, closestBase.lng, Math.random()*360, speed);
-    
-    notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ COMM: Ground Command triggered scramble. ${kind} launched from ${closestBase.name}!`, timestamp: Date.now(), severity: 'INFO' });
+    let closestBase = AIRBASES[0]; let minD = Infinity;
+    AIRBASES.forEach(base => { const d = Math.hypot(base.lat - reqLat, base.lng - reqLng); if (d < minD) { minD = d; closestBase = base; } });
+    const speed = kind === 'SU-30MKI' ? 900 : kind === 'TEJAS' ? 1100 : 1200;
+    spawnFriendly(`DPLY-${friendlies.length + 1}`, kind, 'FIGHTER', closestBase.lat, closestBase.lng, Math.random() * 360, speed);
+    notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ ${kind} scrambled from ${closestBase.name}!`, timestamp: Date.now(), severity: 'INFO' });
   },
 
-  getDynamicSAMs: () => samSites
+  getDynamicSAMs: () => samSites,
+  getActiveMissiles: () => [...missiles],
 };
