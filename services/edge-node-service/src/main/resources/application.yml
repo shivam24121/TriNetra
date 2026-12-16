@@ -1,0 +1,61 @@
+server:
+  port: 8089
+
+spring:
+  application:
+    name: edge-node-service
+
+  # Kafka configuration - connects to central Kafka broker
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: edge-node-group
+      auto-offset-reset: latest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "*"
+        spring.json.use.type.headers: false
+        spring.json.value.default.type: java.util.Map
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
+  # Redis for local hot state + receiving central directives
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+
+# ─── Edge Node Physical Configuration ─────────────────────────────────────────
+# Represents the physical location of this border radar station
+edge:
+  node-id: ${EDGE_NODE_ID:BORDER-NORTH-01}
+  sector: ${EDGE_NODE_SECTOR:NORTHERN-LOC}
+  latitude: ${EDGE_NODE_LAT:33.5}        # ~Kashmir border region
+  longitude: ${EDGE_NODE_LNG:74.5}
+  radar-range-km: ${EDGE_RADAR_RANGE:150.0}
+  local-sam-count: ${EDGE_SAM_COUNT:6}
+  local-sam-type: ${EDGE_SAM_TYPE:AKASH}
+  # Defense perimeter radius in degrees (~2deg = ~220km)
+  local-defense-radius: ${EDGE_DEFENSE_RADIUS:2.0}
+  # How often (ms) to run the edge radar scan
+  scan-interval-ms: ${EDGE_SCAN_MS:500}
+  # How often (ms) to run the local defense execution check
+  defense-check-ms: ${EDGE_DEFENSE_MS:200}
+  # Central command base URL for forwarding intels
+  central-url: ${CENTRAL_API_URL:http://api-gateway:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.trinetra.edge: DEBUG
+    org.springframework.kafka: WARN

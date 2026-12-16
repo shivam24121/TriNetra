@@ -12,3 +12,4 @@ build/
 target/
 .idea/
 .vscode/
+frontend/_og_backup/

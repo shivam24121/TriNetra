@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Shield, Terminal } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { authApi } from '../services/apiService';
 
@@ -29,37 +30,32 @@ export const LoginPage: React.FC = () => {
     }
   };
 
+  const handleDemoLogin = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const response = await authApi.login('commander-01', 'demo-session');
+      setAuth(response);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="login-page">
       <div className="login-grid" />
 
-      {/* Animated corner brackets */}
-      <div style={{
-        position: 'absolute', top: '20%', left: '20%', width: '30px', height: '30px',
-        borderTop: '2px solid rgba(0,255,128,0.3)', borderLeft: '2px solid rgba(0,255,128,0.3)'
-      }} />
-      <div style={{
-        position: 'absolute', top: '20%', right: '20%', width: '30px', height: '30px',
-        borderTop: '2px solid rgba(0,255,128,0.3)', borderRight: '2px solid rgba(0,255,128,0.3)'
-      }} />
-      <div style={{
-        position: 'absolute', bottom: '20%', left: '20%', width: '30px', height: '30px',
-        borderBottom: '2px solid rgba(0,255,128,0.3)', borderLeft: '2px solid rgba(0,255,128,0.3)'
-      }} />
-      <div style={{
-        position: 'absolute', bottom: '20%', right: '20%', width: '30px', height: '30px',
-        borderBottom: '2px solid rgba(0,255,128,0.3)', borderRight: '2px solid rgba(0,255,128,0.3)'
-      }} />
-
       <div className="login-card">
         <div className="login-logo">
-          <span className="login-logo-text">TRINETRA</span>
-          <span className="login-logo-sub">AI Airspace Command Platform</span>
           <div style={{
-            width: '60px', height: '2px',
-            background: 'linear-gradient(90deg, transparent, #00ff80, transparent)',
-            margin: '12px auto 0'
-          }} />
+            width: 44, height: 44, borderRadius: 8, margin: '0 auto 14px',
+            background: 'rgba(56, 189, 248, 0.1)', border: '1px solid rgba(56, 189, 248, 0.3)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#38bdf8'
+          }}>
+            <Shield size={22} />
+          </div>
+          <span className="login-logo-text">TRINETRA</span>
+          <span className="login-logo-sub">Airspace Surveillance &amp; C4ISR Platform</span>
         </div>
 
         <form className="login-form" onSubmit={handleSubmit} id="login-form">
@@ -69,7 +65,7 @@ export const LoginPage: React.FC = () => {
               id="username-input"
               className="form-input"
               type="text"
-              placeholder="Enter operator ID..."
+              placeholder="e.g. commander-01"
               value={username}
               onChange={e => setUsername(e.target.value)}
               required
@@ -78,12 +74,12 @@ export const LoginPage: React.FC = () => {
           </div>
 
           <div className="form-group">
-            <label className="form-label" htmlFor="password-input">Access Code</label>
+            <label className="form-label" htmlFor="password-input">Access Token / Password</label>
             <input
               id="password-input"
               className="form-input"
               type="password"
-              placeholder="Enter access code..."
+              placeholder="Enter credentials..."
               value={password}
               onChange={e => setPassword(e.target.value)}
               required
@@ -92,7 +88,7 @@ export const LoginPage: React.FC = () => {
 
           {!isLogin && (
             <div className="form-group">
-              <label className="form-label" htmlFor="role-select">Access Level</label>
+              <label className="form-label" htmlFor="role-select">RBAC Role</label>
               <select
                 id="role-select"
                 className="form-select"
@@ -115,7 +111,17 @@ export const LoginPage: React.FC = () => {
             type="submit"
             disabled={loading}
           >
-            {loading ? 'AUTHENTICATING...' : (isLogin ? 'ACCESS SYSTEM' : 'REGISTER OPERATOR')}
+            {loading ? 'Authenticating...' : (isLogin ? 'Sign In' : 'Register Operator')}
+          </button>
+
+          <button
+            type="button"
+            className="btn-demo"
+            onClick={handleDemoLogin}
+            disabled={loading}
+          >
+            <Terminal size={14} />
+            Quick Demo Access (Commander)
           </button>
 
           <button
@@ -123,19 +129,21 @@ export const LoginPage: React.FC = () => {
             className="btn-secondary"
             onClick={() => { setIsLogin(!isLogin); setError(''); }}
           >
-            {isLogin ? 'Register new operator →' : '← Back to login'}
+            {isLogin ? 'Register new operator' : 'Back to sign in'}
           </button>
         </form>
 
         <div style={{
-          marginTop: '20px',
+          marginTop: '18px',
+          paddingTop: '14px',
+          borderTop: '1px solid rgba(148, 163, 184, 0.12)',
           textAlign: 'center',
           fontFamily: 'var(--font-mono)',
           fontSize: '9px',
           color: 'var(--color-text-dim)',
           letterSpacing: '1px'
         }}>
-          CLASSIFIED // OPERATION TRINETRA // RESTRICTED ACCESS
+          TRINETRA C4ISR // CLIENT SIMULATION &amp; TELEMETRY CONSOLE
         </div>
       </div>
     </div>

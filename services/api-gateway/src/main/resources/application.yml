@@ -89,6 +89,15 @@ spring:
           filters:
             - StripPrefix=0
 
+        # Edge Node Service
+        - id: edge-node-service
+          uri: ${EDGE_NODE_SERVICE_URL:http://localhost:8089}
+          predicates:
+            - Path=/api/edge/**
+          filters:
+            - StripPrefix=0
+            - JwtAuthGatewayFilter
+
   data:
     redis:
       host: ${SPRING_DATA_REDIS_HOST:localhost}

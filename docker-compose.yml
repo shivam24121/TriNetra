@@ -285,6 +285,39 @@ services:
       retries: 5
       start_period: 40s
 
+  edge-node-service:
+    build: ./services/edge-node-service
+    container_name: trinetra-edge-node
+    networks: [trinetra-net]
+    ports:
+      - "8089:8089"
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      EDGE_NODE_ID: BORDER-NORTH-01
+      EDGE_NODE_SECTOR: NORTHERN-LOC
+      EDGE_NODE_LAT: "33.5"
+      EDGE_NODE_LNG: "74.5"
+      EDGE_RADAR_RANGE: "150.0"
+      EDGE_SAM_COUNT: "6"
+      EDGE_SAM_TYPE: AKASH
+      EDGE_DEFENSE_RADIUS: "2.0"
+      EDGE_SCAN_MS: "500"
+      EDGE_DEFENSE_MS: "200"
+      CENTRAL_API_URL: http://api-gateway:8080
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8089/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
   api-gateway:
     build: ./services/api-gateway
     container_name: trinetra-gateway

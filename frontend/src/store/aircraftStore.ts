@@ -7,6 +7,7 @@ interface AircraftStore {
   updateTelemetry: (telemetry: AircraftTelemetry) => void;
   selectAircraft: (id: string | null) => void;
   getSelected: () => Aircraft | undefined;
+  clearAll: () => void;
 }
 
 export const useAircraftStore = create<AircraftStore>((set, get) => ({
@@ -18,6 +19,7 @@ export const useAircraftStore = create<AircraftStore>((set, get) => ({
       const newMap = new Map(state.aircraft);
       const existing = newMap.get(telemetry.aircraftId);
       newMap.set(telemetry.aircraftId, {
+        ...existing,
         id: telemetry.aircraftId,
         callSign: telemetry.callSign,
         type: telemetry.type,
@@ -28,8 +30,9 @@ export const useAircraftStore = create<AircraftStore>((set, get) => ({
         latitude: telemetry.latitude,
         longitude: telemetry.longitude,
         heading: telemetry.heading,
-        // Smooth position interpolation - keep previous if not changed much
-        ...existing
+        model: telemetry.model,
+        lockedHostileId: telemetry.lockedHostileId,
+        pilotName: telemetry.pilotName,
       } as Aircraft);
       return { aircraft: newMap };
     });
@@ -40,5 +43,7 @@ export const useAircraftStore = create<AircraftStore>((set, get) => ({
   getSelected: () => {
     const { aircraft, selectedAircraftId } = get();
     return selectedAircraftId ? aircraft.get(selectedAircraftId) : undefined;
-  }
+  },
+
+  clearAll: () => set({ aircraft: new Map(), selectedAircraftId: null })
 }));

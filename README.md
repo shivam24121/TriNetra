@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # ⚡ TRINETRA – AI Powered Distributed Real-Time Airspace Surveillance & Fighter Command Platform
 
 ```
@@ -393,6 +392,4 @@ All configuration is driven by environment variables. See `.env.example` for ful
 
 ## 🎖️ OPERATION TRINETRA — CLASSIFIED
 *Built with Spring Boot 3.2 · React 18 · Leaflet.js · Apache Kafka · Redis · PostgreSQL*
-=======
-[![Review Assignment Due Date](https://classroom.github.com/assets/deadline-readme-button-22041afd0340ce965d47ae6ef1cefeee28c7c493a6346c4f15d667ab976d596c.svg)](https://classroom.github.com/a/-Mfgd9AF)
->>>>>>> d8b99f2e03f68f330d495bb00605efb766a6741a
+

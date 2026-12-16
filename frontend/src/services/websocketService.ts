@@ -1,5 +1,9 @@
+import { Client } from '@stomp/stompjs';
+import SockJS from 'sockjs-client';
 import { useAircraftStore } from '../store/aircraftStore';
 import { useEnemyStore } from '../store/enemyStore';
+import { useMissionStore } from '../store/missionStore';
+import { useSystemStore } from '../store/systemStore';
 import { AircraftTelemetry, EnemyAircraft, EventLogEntry, AircraftModel, AircraftType, ActiveMissile } from '../types/types';
 
 type EventCallback = (entry: EventLogEntry) => void;
@@ -8,6 +12,7 @@ type MissileCallback = (missiles: ActiveMissile[]) => void;
 let eventCallbacks: EventCallback[] = [];
 let missileCallbacks: MissileCallback[] = [];
 let simInterval: number | null = null;
+let stompClient: Client | null = null;
 let active = false;
 
 const lockedTargets = new Set<string>();
@@ -132,7 +137,7 @@ function runAutoDefense() {
     if (nearSAM && Math.random() < 0.15) {
       launchMissile('SAM', nearSAM.id, nearSAM.lat, nearSAM.lng, e.id, e.latitude, e.longitude);
       lockedTargets.add(e.id);
-      notifyEvent({ id: `adf-${globalTick}`, type: 'COMBAT', message: `🚀 AUTO-DEFENSE: ${nearSAM.id} fired SAM at ${e.enemyType} ${e.id}`, timestamp: Date.now(), severity: 'CRITICAL' });
+      notifyEvent({ id: `adf-${globalTick}`, type: 'COMBAT', message: `AUTO-DEFENSE: ${nearSAM.id} launched SAM at ${e.enemyType} (${e.id.slice(0, 12)})`, timestamp: Date.now(), severity: 'CRITICAL' });
       return;
     }
 
@@ -142,7 +147,7 @@ function runAutoDefense() {
       harop.lockedHostileId = e.id;
       harop.status = 'ENGAGING';
       lockedTargets.add(e.id);
-      notifyEvent({ id: `hdr-${globalTick}`, type: 'COMBAT', message: `🔴 AUTO: HAROP drone vectored to intercept ${e.enemyType}`, timestamp: Date.now(), severity: 'CRITICAL' });
+      notifyEvent({ id: `hdr-${globalTick}`, type: 'COMBAT', message: `AUTO-DISPATCH: HAROP loitering munition vectored to ${e.enemyType}`, timestamp: Date.now(), severity: 'CRITICAL' });
       return;
     }
 
@@ -159,7 +164,7 @@ function runAutoDefense() {
       (closestFriendly as AircraftTelemetry).lockedHostileId = e.id;
       (closestFriendly as AircraftTelemetry).status = 'ENGAGING';
       lockedTargets.add(e.id);
-      notifyEvent({ id: `asc-${globalTick}`, type: 'COMBAT', message: `✈️ AUTO-SCRAMBLE: ${(closestFriendly as AircraftTelemetry).callSign} intercepting ${e.enemyType} entering defense zone!`, timestamp: Date.now(), severity: 'CRITICAL' });
+      notifyEvent({ id: `asc-${globalTick}`, type: 'COMBAT', message: `QRA SCRAMBLE: ${(closestFriendly as AircraftTelemetry).callSign} intercepting ${e.enemyType} inside ADIZ`, timestamp: Date.now(), severity: 'CRITICAL' });
     }
   });
 }
@@ -220,12 +225,12 @@ function tickLoop() {
       if (globalTick % 170 === 0) {
         const z = ENEMY_SPAWN_ZONES[Math.floor(Math.random() * 4)];
         spawnHostile(`F16-${globalTick}`, 'F-16', z.lat + (Math.random() - 0.5), z.lng + (Math.random() - 0.5), z.dir, 0.8);
-        notifyEvent({ id: `spn-${globalTick}`, type: 'ALERT', message: `⚠️ RADAR: F-16 detected crossing LOC`, timestamp: Date.now(), severity: 'CRITICAL' });
+        notifyEvent({ id: `spn-${globalTick}`, type: 'ALERT', message: `RADAR CONTACT: Hostile F-16 track entering Western Sector`, timestamp: Date.now(), severity: 'CRITICAL' });
       }
       if (globalTick % 135 === 0) {
         const z = ENEMY_SPAWN_ZONES[Math.floor(Math.random() * 4)];
         spawnHostile(`JF17-${globalTick}`, 'JF-17', z.lat + (Math.random() - 0.5), z.lng + (Math.random() - 0.5), z.dir + 10, 0.7);
-        notifyEvent({ id: `spn2-${globalTick}`, type: 'ALERT', message: `⚠️ RADAR: JF-17 Thunder inbound!`, timestamp: Date.now(), severity: 'CRITICAL' });
+        notifyEvent({ id: `spn2-${globalTick}`, type: 'ALERT', message: `RADAR CONTACT: Hostile JF-17 track inbound`, timestamp: Date.now(), severity: 'CRITICAL' });
       }
       if (globalTick % 300 === 0) {
         const z = ENEMY_SPAWN_ZONES[Math.floor(Math.random() * ENEMY_SPAWN_ZONES.length)];
@@ -233,7 +238,7 @@ function tickLoop() {
         for (let i = 0; i < swarmSize; i++) {
           spawnHostile(`DRN-${globalTick}-${i}`, 'DRONE', z.lat + (Math.random() - 0.5) * 0.8, z.lng + (Math.random() - 0.5) * 0.8, z.dir + (Math.random() - 0.5) * 20, 0.35);
         }
-        notifyEvent({ id: `drn-${globalTick}`, type: 'ALERT', message: `🔴 ALERT: Drone swarm (${swarmSize}) penetrating airspace!`, timestamp: Date.now(), severity: 'CRITICAL' });
+        notifyEvent({ id: `drn-${globalTick}`, type: 'ALERT', message: `UAS SWARM ALERT: ${swarmSize} hostile unmanned tracks detected`, timestamp: Date.now(), severity: 'CRITICAL' });
       }
 
       // ─── AUTO-DEFENSE ─────────────────────────────────────────
@@ -251,7 +256,7 @@ function tickLoop() {
           // Hit check
           const tgt = useEnemyStore.getState().enemies.get(m.targetId);
           if (tgt) {
-            notifyEvent({ id: `hit-${m.id}`, type: 'COMBAT', message: `💥 ${m.type} IMPACT: ${tgt.enemyType} ${m.targetId} destroyed!`, timestamp: Date.now(), severity: 'INFO' });
+            notifyEvent({ id: `hit-${m.id}`, type: 'COMBAT', message: `${m.type} IMPACT: ${tgt.enemyType} (${m.targetId.slice(0, 12)}) neutralized`, timestamp: Date.now(), severity: 'INFO' });
             useEnemyStore.getState().removeEnemy(m.targetId);
             lockedTargets.delete(m.targetId);
             manualTargets.delete(m.targetId);
@@ -302,7 +307,7 @@ function tickLoop() {
           if (dist < sam.range && !lockedTargets.has(e.id) && Math.random() < 0.03) {
             launchMissile('SAM', sam.id, sam.lat, sam.lng, e.id, e.latitude, e.longitude);
             lockedTargets.add(e.id);
-            notifyEvent({ id: `sam-${globalTick}`, type: 'COMBAT', message: `🚀 ${sam.id} (${sam.model}) fired on ${e.enemyType}`, timestamp: Date.now(), severity: 'INFO' });
+            notifyEvent({ id: `sam-${globalTick}`, type: 'COMBAT', message: `${sam.id} (${sam.model}) engaged ${e.enemyType} track`, timestamp: Date.now(), severity: 'INFO' });
           }
         });
       });
@@ -337,7 +342,7 @@ function tickLoop() {
               f.lockedHostileId = tgt.id;
               f.status = 'ENGAGING';
               lockedTargets.add(tgt.id);
-              notifyEvent({ id: `lck-${f.id}-${globalTick}`, type: 'MISSION', message: `🎯 ${f.callSign} engaging ${tgt.enemyType} ${tgt.id}`, timestamp: Date.now(), severity: 'INFO' });
+              notifyEvent({ id: `lck-${f.id}-${globalTick}`, type: 'MISSION', message: `${f.callSign} locked ${tgt.enemyType} (${tgt.id.slice(0, 12)})`, timestamp: Date.now(), severity: 'INFO' });
             }
           }
 
@@ -356,14 +361,14 @@ function tickLoop() {
               // Fire missile when close enough
               if (dist < 3.0 && Math.random() < 0.04) {
                 const mType = f.model === 'HAROP' ? 'HAROP' : f.model === 'BRAHMOS_LAUNCHER' ? 'BRAHMOS' : 'AAM';
-                launchMissile(mType, f.id, f.latitude, f.longitude, tgtStore.id, tgtStore.latitude, tgtStore.longitude);
-                notifyEvent({ id: `msl-${globalTick}`, type: 'COMBAT', message: `🚀 ${f.callSign} fired ${mType} at ${tgtStore.enemyType}!`, timestamp: Date.now(), severity: 'INFO' });
+                launchMissile(mType, f.id ?? f.aircraftId, f.latitude, f.longitude, tgtStore.id, tgtStore.latitude, tgtStore.longitude);
+                notifyEvent({ id: `msl-${globalTick}`, type: 'COMBAT', message: `${f.callSign} launched ${mType} at ${tgtStore.enemyType}`, timestamp: Date.now(), severity: 'INFO' });
                 // HAROP does kamikaze — destroy self
                 if (f.model === 'HAROP') {
                   f.status = 'DESTROYED';
                   lockedTargets.delete(f.lockedHostileId);
                   f.lockedHostileId = null;
-                  notifyEvent({ id: `hkm-${globalTick}`, type: 'COMBAT', message: `💥 HAROP ${f.callSign} kamikaze strike executed!`, timestamp: Date.now(), severity: 'INFO' });
+                  notifyEvent({ id: `hkm-${globalTick}`, type: 'COMBAT', message: `HAROP ${f.callSign} terminal strike executed`, timestamp: Date.now(), severity: 'INFO' });
                 }
               }
             }
@@ -391,14 +396,90 @@ function tickLoop() {
 }
 
 export const websocketService = {
-  connect: (_wsUrl: string) => {
+  connect: (wsUrl: string) => {
     if (active) return;
     active = true;
+    const mode = useSystemStore.getState().dataMode;
+
+    if (mode === 'live') {
+      try {
+        stompClient = new Client({
+          webSocketFactory: () => new SockJS(wsUrl),
+          reconnectDelay: 5000,
+          onConnect: () => {
+            useSystemStore.getState().setLiveBackendStatus('ONLINE');
+            notifyEvent({
+              id: `ws-ok-${Date.now()}`,
+              type: 'SYSTEM',
+              message: `STOMP stream connected to ${wsUrl}`,
+              timestamp: Date.now(),
+              severity: 'INFO',
+            });
+            stompClient?.subscribe('/topic/airspace', (msg) => {
+              const payload = JSON.parse(msg.body);
+              if (Array.isArray(payload)) {
+                payload.forEach((t) => useAircraftStore.getState().updateTelemetry(t));
+              } else {
+                useAircraftStore.getState().updateTelemetry(payload);
+              }
+            });
+            stompClient?.subscribe('/topic/threats', (msg) => {
+              const payload = JSON.parse(msg.body);
+              if (Array.isArray(payload)) {
+                payload.forEach((e) => useEnemyStore.getState().updateEnemy(e));
+              } else {
+                useEnemyStore.getState().updateEnemy(payload);
+              }
+            });
+            stompClient?.subscribe('/topic/missions', (msg) => {
+              const payload = JSON.parse(msg.body);
+              useMissionStore.getState().updateMission(payload);
+            });
+            stompClient?.subscribe('/topic/combat', (msg) => {
+              const payload = JSON.parse(msg.body);
+              notifyEvent({
+                id: `cmb-${Date.now()}`,
+                type: 'COMBAT',
+                message: `COMBAT EVENT: ${payload.eventType} (${payload.aircraftId ?? ''} -> ${payload.enemyId ?? ''})`,
+                timestamp: Date.now(),
+                severity: payload.eventType === 'INTERCEPTION_FAILED' ? 'WARNING' : 'INFO',
+              });
+            });
+          },
+          onStompError: () => {
+            useSystemStore.getState().setLiveBackendStatus('UNREACHABLE');
+            notifyEvent({
+              id: `ws-err-${Date.now()}`,
+              type: 'ALERT',
+              message: 'STOMP gateway unreachable. Switch to SIM mode or start backend services.',
+              timestamp: Date.now(),
+              severity: 'WARNING',
+            });
+          },
+          onWebSocketError: () => {
+            useSystemStore.getState().setLiveBackendStatus('UNREACHABLE');
+          },
+        });
+        stompClient.activate();
+      } catch {
+        useSystemStore.getState().setLiveBackendStatus('UNREACHABLE');
+      }
+      return;
+    }
+
     initializeSimulation();
     if (!simInterval) simInterval = window.setInterval(tickLoop, 150);
   },
 
-  disconnect: () => { active = false; if (simInterval) { clearInterval(simInterval); simInterval = null; } },
+  disconnect: () => {
+    active = false;
+    if (simInterval) { clearInterval(simInterval); simInterval = null; }
+    if (stompClient) { stompClient.deactivate(); stompClient = null; }
+  },
+
+  emitEvent: (entry: EventLogEntry) => {
+    notifyEvent(entry);
+  },
 
   pause: () => {
     if (simInterval) {
@@ -415,8 +496,10 @@ export const websocketService = {
 
   reset: () => {
     globalTick = 0;
+    missiles.length = 0;
+    notifyMissiles();
     // Clear Zustand stores
-    Object.keys(useAircraftStore.getState().aircraft).forEach(k => useAircraftStore.getState().aircraft.clear());
+    useAircraftStore.getState().clearAll();
     useEnemyStore.getState().enemies.forEach(e => useEnemyStore.getState().removeEnemy(e.id));
     useEnemyStore.getState().predictions.clear();
     
@@ -442,9 +525,9 @@ export const websocketService = {
     // Prioritize: BRAHMOS if available, else nearest fighter
     const brahmos = friendlies.find(f => f.model === 'BRAHMOS_LAUNCHER' && !f.lockedHostileId);
     if (brahmos) {
-      launchMissile('BRAHMOS', brahmos.id, brahmos.latitude, brahmos.longitude, tgt.id, tgt.latitude, tgt.longitude);
+      launchMissile('BRAHMOS', brahmos.id ?? brahmos.aircraftId, brahmos.latitude, brahmos.longitude, tgt.id, tgt.latitude, tgt.longitude);
       lockedTargets.add(enemyId);
-      notifyEvent({ id: `bh-${Date.now()}`, type: 'COMBAT', message: `🚀 MANUAL: BrahMos fired at ${tgt.enemyType} ${tgt.id}!`, timestamp: Date.now(), severity: 'CRITICAL' });
+      notifyEvent({ id: `bh-${Date.now()}`, type: 'COMBAT', message: `MANUAL FIRE: BrahMos launched at ${tgt.enemyType} (${tgt.id.slice(0, 12)})`, timestamp: Date.now(), severity: 'CRITICAL' });
       return;
     }
     let available: AircraftTelemetry | null = null;
@@ -458,9 +541,9 @@ export const websocketService = {
       (available as AircraftTelemetry).lockedHostileId = tgt.id;
       (available as AircraftTelemetry).status = 'ENGAGING';
       lockedTargets.add(tgt.id);
-      notifyEvent({ id: `mnt-${Date.now()}`, type: 'MISSION', message: `🎯 MANUAL: ${(available as AircraftTelemetry).callSign} vectored on ${tgt.enemyType}`, timestamp: Date.now(), severity: 'INFO' });
+      notifyEvent({ id: `mnt-${Date.now()}`, type: 'MISSION', message: `MANUAL VECTOR: ${(available as AircraftTelemetry).callSign} assigned to ${tgt.enemyType}`, timestamp: Date.now(), severity: 'INFO' });
     } else {
-      notifyEvent({ id: `mnt-${Date.now()}`, type: 'ALERT', message: `⚠️ All interceptors engaged! BrahMos launchers on standby.`, timestamp: Date.now(), severity: 'CRITICAL' });
+      notifyEvent({ id: `mnt-${Date.now()}`, type: 'ALERT', message: `All interceptors tasked; SAM & BrahMos batteries on standby`, timestamp: Date.now(), severity: 'CRITICAL' });
     }
   },
 
@@ -468,32 +551,32 @@ export const websocketService = {
     if (kind === 'AKASH_SAM') {
       const id = `AKASH-${samSites.length + 1}`;
       samSites.push({ id, lat: reqLat, lng: reqLng, range: 2.5, model: 'AKASH' });
-      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ AKASH SAM battery ${id} deployed at ${reqLat.toFixed(2)},${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `DEPLOYED: AKASH SAM battery ${id} at ${reqLat.toFixed(2)}N, ${reqLng.toFixed(2)}E`, timestamp: Date.now(), severity: 'INFO' });
       return;
     }
     if (kind === 'BRAHMOS_LAUNCHER') {
       spawnFriendly(`BRAHMOS-${friendlies.length}`, kind, 'ROCKET', reqLat, reqLng, 0, 0);
-      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ BrahMos launcher deployed at ${reqLat.toFixed(2)},${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `DEPLOYED: BrahMos battery at ${reqLat.toFixed(2)}N, ${reqLng.toFixed(2)}E`, timestamp: Date.now(), severity: 'INFO' });
       return;
     }
     if (kind === 'HAROP') {
       spawnFriendly(`HAROP-${friendlies.length}`, kind, 'DRONE', reqLat, reqLng, Math.random() * 360, 600, 8000);
-      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ HAROP kamikaze drone launched from ${reqLat.toFixed(2)},${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `LAUNCHED: HAROP loitering munition at ${reqLat.toFixed(2)}N, ${reqLng.toFixed(2)}E`, timestamp: Date.now(), severity: 'INFO' });
       return;
     }
     if (kind === 'RUSTOM_II') {
       spawnFriendly(`RUSTOM-${friendlies.length}`, kind, 'UAV', reqLat, reqLng, Math.random() * 360, 220, 6000);
-      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ Rustom-II UAV deployed for surveillance`, timestamp: Date.now(), severity: 'INFO' });
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `DEPLOYED: Rustom-II ISR UAV on sector patrol`, timestamp: Date.now(), severity: 'INFO' });
       return;
     }
     if (kind === 'INS_ARIHANT') {
       spawnFriendly(`ARIHANT-${friendlies.length + 1}`, kind, 'SUBMARINE', reqLat, reqLng, 180, 20);
-      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ Submarine inserted at ${reqLat.toFixed(2)},${reqLng.toFixed(2)}`, timestamp: Date.now(), severity: 'INFO' });
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `TASKED: Subsurface asset positioned at ${reqLat.toFixed(2)}N, ${reqLng.toFixed(2)}E`, timestamp: Date.now(), severity: 'INFO' });
       return;
     }
     if (kind === 'VIKRAMADITYA') {
       spawnFriendly(`CVBG-${friendlies.length + 1}`, kind, 'CARRIER', reqLat, reqLng, 90, 30);
-      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ Carrier Strike Group deployed`, timestamp: Date.now(), severity: 'INFO' });
+      notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `TASKED: Carrier Strike Group deployed to maritime sector`, timestamp: Date.now(), severity: 'INFO' });
       return;
     }
 
@@ -501,7 +584,7 @@ export const websocketService = {
     AIRBASES.forEach(base => { const d = Math.hypot(base.lat - reqLat, base.lng - reqLng); if (d < minD) { minD = d; closestBase = base; } });
     const speed = kind === 'SU-30MKI' ? 900 : kind === 'TEJAS' ? 1100 : 1200;
     spawnFriendly(`DPLY-${friendlies.length + 1}`, kind, 'FIGHTER', closestBase.lat, closestBase.lng, Math.random() * 360, speed);
-    notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `✅ ${kind} scrambled from ${closestBase.name}!`, timestamp: Date.now(), severity: 'INFO' });
+    notifyEvent({ id: `dpl-${Date.now()}`, type: 'MISSION', message: `SCRAMBLED: ${kind} launched from ${closestBase.name}`, timestamp: Date.now(), severity: 'INFO' });
   },
 
   getDynamicSAMs: () => samSites,

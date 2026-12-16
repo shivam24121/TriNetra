@@ -1,118 +1,143 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { Radar, Plane, AlertTriangle, Activity, Pause, Play, RotateCcw, LogOut, Clock } from 'lucide-react';
 import { useAircraftStore } from '../store/aircraftStore';
 import { useEnemyStore } from '../store/enemyStore';
-import { useMissionStore } from '../store/missionStore';
 import { useAuthStore } from '../store/authStore';
+import { useSystemStore } from '../store/systemStore';
+import { formatUtcTime } from '../utils/tacticalMath';
 
 interface TopBarProps {
   wsConnected: boolean;
   simRunning: boolean;
+  activeMissionsCount: number;
   onToggleSim: () => void;
   onResetSim: () => void;
+  onSwitchMode: (mode: 'simulation' | 'live') => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ wsConnected, simRunning, onToggleSim, onResetSim }) => {
+export const TopBar: React.FC<TopBarProps> = ({
+  wsConnected,
+  simRunning,
+  activeMissionsCount,
+  onToggleSim,
+  onResetSim,
+  onSwitchMode
+}) => {
   const aircraft = useAircraftStore(s => s.aircraft);
   const enemies = useEnemyStore(s => s.enemies);
-  const missions = useMissionStore(s => s.missions);
   const { username, role, logout } = useAuthStore();
+  const { dataMode, liveBackendStatus } = useSystemStore();
+  const [zuluTime, setZuluTime] = useState(() => formatUtcTime());
 
-  const activeMissions = Array.from(missions.values()).filter(m => m.status === 'ACTIVE').length;
+  useEffect(() => {
+    const timer = setInterval(() => setZuluTime(formatUtcTime()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
   const criticalThreats = Array.from(enemies.values()).filter(e => e.threatLevel === 'CRITICAL').length;
 
   return (
     <div className="topbar">
-      <div>
-        <div className="topbar-logo">TRINETRA</div>
-        <div className="topbar-subtitle">Airspace Command Center</div>
+      <div className="topbar-brand">
+        <div className="topbar-brand-icon">
+          <Radar size={16} />
+        </div>
+        <div>
+          <div className="topbar-logo">TRINETRA</div>
+          <div className="topbar-subtitle">C4ISR Airspace Surveillance</div>
+        </div>
       </div>
 
       <div className="topbar-divider" />
 
       <div className="topbar-stat">
-        <div className="topbar-stat-label">Friendly</div>
-        <div className="topbar-stat-value friendly">✈ {aircraft.size}</div>
+        <div className="topbar-stat-label">Friendly Assets</div>
+        <div className="topbar-stat-value friendly">
+          <Plane size={13} />
+          {aircraft.size}
+        </div>
       </div>
 
       <div className="topbar-stat">
-        <div className="topbar-stat-label">Contacts</div>
-        <div className="topbar-stat-value enemy">⚠ {enemies.size}</div>
+        <div className="topbar-stat-label">Hostile Tracks</div>
+        <div className="topbar-stat-value enemy">
+          <AlertTriangle size={13} />
+          {enemies.size}
+        </div>
       </div>
 
       {criticalThreats > 0 && (
         <div className="topbar-stat">
-          <div className="topbar-stat-label">CRITICAL</div>
-          <div className="topbar-stat-value enemy" style={{ animation: 'pulse-dot 1s infinite' }}>
-            🔴 {criticalThreats}
+          <div className="topbar-stat-label">Critical</div>
+          <div className="topbar-stat-value enemy">
+            {criticalThreats}
           </div>
         </div>
       )}
 
       <div className="topbar-stat">
-        <div className="topbar-stat-label">Missions</div>
-        <div className="topbar-stat-value mission">◉ {activeMissions}</div>
+        <div className="topbar-stat-label">Directives</div>
+        <div className="topbar-stat-value mission">
+          <Activity size={13} />
+          {activeMissionsCount}
+        </div>
       </div>
 
       <div className="topbar-spacer" />
 
-      <div className="status-badge">
-        <div className="status-dot" style={{ background: wsConnected ? '#00ff80' : '#ff2244' }} />
-        {wsConnected ? 'LIVE FEED ACTIVE' : 'CONNECTING...'}
+      <div className="tabular" style={{
+        display: 'flex', alignItems: 'center', gap: '5px',
+        fontFamily: 'var(--font-mono)', fontSize: '10px', color: '#94a3b8'
+      }}>
+        <Clock size={12} color="#64748b" />
+        {zuluTime}
       </div>
 
-      {/* ─── SIM CONTROLS ─── */}
-      <div style={{ display: 'flex', gap: '8px' }}>
+      <button
+        onClick={() => onSwitchMode(dataMode === 'simulation' ? 'live' : 'simulation')}
+        title="Toggle between Local Simulation Engine and Live Spring Boot Gateway"
+        className={`tactical-btn ${dataMode === 'live' ? 'info' : 'success'}`}
+      >
+        {dataMode === 'live'
+          ? `LIVE (${liveBackendStatus})`
+          : 'MODE: SIM (150MS)'}
+      </button>
+
+      <div className={`status-badge ${!simRunning ? 'paused' : ''}`}>
+        <div
+          className="status-dot"
+          style={{
+            background: !wsConnected ? '#f43f5e' : simRunning ? '#10b981' : '#f59e0b',
+            animation: simRunning ? 'pulse-dot 2s infinite' : 'none'
+          }}
+        />
+        {!wsConnected ? 'OFFLINE' : simRunning ? 'STREAM ACTIVE' : 'PAUSED'}
+      </div>
+
+      <div style={{ display: 'flex', gap: '6px' }}>
         <button
           onClick={onToggleSim}
           title={simRunning ? 'Pause simulation' : 'Resume simulation'}
-          style={{
-            background: simRunning ? 'rgba(255,34,68,0.1)' : 'rgba(0,255,128,0.1)',
-            border: `1px solid ${simRunning ? 'rgba(255,34,68,0.5)' : 'rgba(0,255,128,0.5)'}`,
-            color: simRunning ? '#ff2244' : '#00ff80',
-            borderRadius: '4px', padding: '5px 12px', cursor: 'pointer',
-            fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 700,
-            letterSpacing: '1px', transition: 'all 0.2s',
-            display: 'flex', alignItems: 'center', gap: '6px'
-          }}
-          onMouseEnter={e => {
-            e.currentTarget.style.background = simRunning ? 'rgba(255,34,68,0.2)' : 'rgba(0,255,128,0.2)';
-          }}
-          onMouseLeave={e => {
-            e.currentTarget.style.background = simRunning ? 'rgba(255,34,68,0.1)' : 'rgba(0,255,128,0.1)';
-          }}
+          className={`tactical-btn ${simRunning ? 'danger' : 'success'}`}
         >
-          {simRunning ? '⏹ STOP' : '▶ RESUME'}
+          {simRunning ? <Pause size={12} /> : <Play size={12} />}
+          {simRunning ? 'PAUSE' : 'RESUME'}
         </button>
 
         <button
           onClick={onResetSim}
-          title="Reset simulation"
-          style={{
-            background: 'transparent',
-            border: '1px solid rgba(0,168,255,0.4)',
-            color: '#00a8ff',
-            borderRadius: '4px', padding: '5px 12px', cursor: 'pointer',
-            fontFamily: 'var(--font-mono)', fontSize: '11px', fontWeight: 700,
-            letterSpacing: '1px', transition: 'all 0.2s',
-            display: 'flex', alignItems: 'center', gap: '6px'
-          }}
-          onMouseEnter={e => {
-            e.currentTarget.style.background = 'rgba(0,168,255,0.1)';
-            e.currentTarget.style.borderColor = '#00a8ff';
-          }}
-          onMouseLeave={e => {
-            e.currentTarget.style.background = 'transparent';
-            e.currentTarget.style.borderColor = 'rgba(0,168,255,0.4)';
-          }}
+          title="Reset simulation state"
+          className="tactical-btn info"
         >
-          🔄 RESET
+          <RotateCcw size={12} />
+          RESET
         </button>
       </div>
 
       <div className="topbar-divider" />
 
       <div style={{ textAlign: 'right' }}>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-accent)' }}>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--color-text-primary)' }}>
           {username?.toUpperCase()}
         </div>
         <div style={{ fontFamily: 'var(--font-mono)', fontSize: '9px', color: 'var(--color-text-dim)' }}>
@@ -120,19 +145,9 @@ export const TopBar: React.FC<TopBarProps> = ({ wsConnected, simRunning, onToggl
         </div>
       </div>
 
-      <button
-        onClick={logout}
-        style={{
-          background: 'transparent', border: '1px solid rgba(255,34,68,0.3)',
-          color: 'rgba(255,34,68,0.7)', borderRadius: '4px',
-          padding: '4px 10px', cursor: 'pointer',
-          fontFamily: 'var(--font-mono)', fontSize: '10px',
-          transition: 'all 0.2s'
-        }}
-        onMouseEnter={e => (e.currentTarget.style.borderColor = '#ff2244')}
-        onMouseLeave={e => (e.currentTarget.style.borderColor = 'rgba(255,34,68,0.3)')}
-      >
-        LOGOUT
+      <button onClick={logout} className="tactical-btn" title="Sign out">
+        <LogOut size={12} />
+        SIGN OUT
       </button>
     </div>
   );

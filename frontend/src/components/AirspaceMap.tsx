@@ -25,6 +25,7 @@ export const AirspaceMap: React.FC<AirspaceMapProps> = ({ onAircraftSelect }) =>
   const friendlyPathLines = useRef<Map<string, any>>(new Map());
   const missileMarkers = useRef<Map<string, any>>(new Map());
   const missileTrails = useRef<Map<string, any>>(new Map());
+  const samCircles = useRef<Map<string, any>>(new Map());
   const initialized = useRef(false);
   const [activeMissiles, setActiveMissiles] = useState<ActiveMissile[]>([]);
 
@@ -48,8 +49,9 @@ export const AirspaceMap: React.FC<AirspaceMapProps> = ({ onAircraftSelect }) =>
       zoomControl: false, attributionControl: false
     });
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      subdomains: 'abcd', maxZoom: 20
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      className: 'trinetra-dark-tiles'
     }).addTo(map.current);
 
     // Radar coverage circles
@@ -85,14 +87,14 @@ export const AirspaceMap: React.FC<AirspaceMapProps> = ({ onAircraftSelect }) =>
           <line x1="4" y1="9" x2="16" y2="9" stroke-width="0.8" stroke-dasharray="2,2"/>
           <circle cx="10" cy="10" r="7" stroke-dasharray="2,2" stroke-width="0.5" opacity="0.5"/>
         </svg><div style="margin-top:2px;font-size:6px">${base.name.replace(' AFS','')}</div></div>`;
-      const popupHtml = `<div style="font-family:monospace;font-size:11px;background:#080e1a;color:#00ff80;padding:12px;border:1px solid #00ff8050;border-radius:6px;min-width:170px">
-        <div style="font-size:13px;font-weight:700;letter-spacing:1px;margin-bottom:8px">${base.name.toUpperCase()}</div>
-        <hr style="border-color:#00ff8030;margin:6px 0"/>
-        <div>🛩 Fighter Wing: <b>${base.inv?.FIGHTER || 0}</b></div>
-        <div>✈️ Transport: <b>${base.inv?.TRANSPORT || 0}</b></div>
-        <div>📦 Capacity: <b>${base.capacity || 0}</b></div>
-        <hr style="border-color:#00ff8030;margin:6px 0"/>
-        <div style="color:#ffcc00;font-size:9px">LAT: ${base.lat.toFixed(4)}° LNG: ${base.lng.toFixed(4)}°</div></div>`;
+      const popupHtml = `<div style="font-family:monospace;font-size:11px;background:#0b121b;color:#e2e8f0;padding:10px 12px;border:1px solid rgba(16,185,129,0.35);border-radius:6px;min-width:175px">
+        <div style="font-size:12px;font-weight:700;letter-spacing:1px;color:#10b981;margin-bottom:6px">${base.name.toUpperCase()}</div>
+        <div style="border-top:1px solid rgba(148,163,184,0.16);padding-top:6px;display:grid;gap:3px">
+          <div>FIGHTER WING: <b>${base.inv?.FIGHTER || 0}</b></div>
+          <div>TRANSPORT: <b>${base.inv?.TRANSPORT || 0}</b></div>
+          <div>CAPACITY: <b>${base.capacity || 0}</b></div>
+        </div>
+        <div style="border-top:1px solid rgba(148,163,184,0.16);margin-top:6px;padding-top:6px;color:#94a3b8;font-size:9px">COORD: ${base.lat.toFixed(4)}N, ${base.lng.toFixed(4)}E</div></div>`;
       L.marker([base.lat, base.lng], {
         icon: L.divIcon({ html: iconHtml, className: '', iconSize: [60, 36], iconAnchor: [30, 18] })
       }).bindPopup(popupHtml).addTo(map.current);
@@ -107,14 +109,14 @@ export const AirspaceMap: React.FC<AirspaceMapProps> = ({ onAircraftSelect }) =>
           <line x1="6" y1="11" x2="14" y2="11" stroke-width="1.2"/>
           <path d="M4 14 C 4 19, 16 19, 16 14" stroke-width="1.5"/>
         </svg><div style="margin-top:2px;font-size:6px">${base.name.split(' (')[0]}</div></div>`;
-      const popupHtml = `<div style="font-family:monospace;font-size:11px;background:#080e1a;color:#00a8ff;padding:12px;border:1px solid #00a8ff50;border-radius:6px;min-width:170px">
-        <div style="font-size:13px;font-weight:700;letter-spacing:1px;margin-bottom:8px">${base.name.toUpperCase()}</div>
-        <hr style="border-color:#00a8ff30;margin:6px 0"/>
-        <div>⚓ Carriers: <b>${base.inv?.CARRIER || 0}</b></div>
-        <div>🚢 Destroyers: <b>${base.inv?.DESTROYER || 0}</b></div>
-        <div>🌊 Submarines: <b>${base.inv?.SUB || 0}</b></div>
-        <hr style="border-color:#00a8ff30;margin:6px 0"/>
-        <div style="color:#ffcc00;font-size:9px">LAT: ${base.lat.toFixed(4)}° LNG: ${base.lng.toFixed(4)}°</div></div>`;
+      const popupHtml = `<div style="font-family:monospace;font-size:11px;background:#0b121b;color:#e2e8f0;padding:10px 12px;border:1px solid rgba(56,189,248,0.35);border-radius:6px;min-width:175px">
+        <div style="font-size:12px;font-weight:700;letter-spacing:1px;color:#38bdf8;margin-bottom:6px">${base.name.toUpperCase()}</div>
+        <div style="border-top:1px solid rgba(148,163,184,0.16);padding-top:6px;display:grid;gap:3px">
+          <div>CARRIERS: <b>${base.inv?.CARRIER || 0}</b></div>
+          <div>DESTROYERS: <b>${base.inv?.DESTROYER || 0}</b></div>
+          <div>SUBMARINES: <b>${base.inv?.SUB || 0}</b></div>
+        </div>
+        <div style="border-top:1px solid rgba(148,163,184,0.16);margin-top:6px;padding-top:6px;color:#94a3b8;font-size:9px">COORD: ${base.lat.toFixed(4)}N, ${base.lng.toFixed(4)}E</div></div>`;
       L.marker([base.lat, base.lng], {
         icon: L.divIcon({ html: iconHtml, className: '', iconSize: [60, 36], iconAnchor: [30, 18] })
       }).bindPopup(popupHtml).addTo(map.current);
@@ -129,18 +131,32 @@ export const AirspaceMap: React.FC<AirspaceMapProps> = ({ onAircraftSelect }) =>
       window.dispatchEvent(new CustomEvent('map-deploy-click', { detail: { lat: e.latlng.lat, lng: e.latlng.lng } }));
     });
 
-    return () => { map.current?.remove(); map.current = null; initialized.current = false; };
+    return () => {
+      samCircles.current.clear();
+      map.current?.remove(); map.current = null; initialized.current = false;
+    };
   }, []);
 
   // SAM circles polling
   useEffect(() => {
     const i = setInterval(() => {
       if (!map.current) return;
-      websocketService.getDynamicSAMs().forEach(sam => {
-        L.circle([sam.lat, sam.lng], {
-          radius: sam.range * 111320, color: '#ffcc00', weight: 1, opacity: 0.5,
-          dashArray: '3, 4', fillColor: '#ffcc00', fillOpacity: 0.02
-        }).addTo(map.current);
+      const sams = websocketService.getDynamicSAMs();
+      const activeSamIds = new Set(sams.map(s => s.id));
+      sams.forEach(sam => {
+        if (!samCircles.current.has(sam.id)) {
+          const circle = L.circle([sam.lat, sam.lng], {
+            radius: sam.range * 111320, color: '#ffcc00', weight: 1, opacity: 0.5,
+            dashArray: '3, 4', fillColor: '#ffcc00', fillOpacity: 0.02
+          }).addTo(map.current);
+          samCircles.current.set(sam.id, circle);
+        }
+      });
+      samCircles.current.forEach((circle, id) => {
+        if (!activeSamIds.has(id)) {
+          circle.remove();
+          samCircles.current.delete(id);
+        }
       });
     }, 3000);
     return () => clearInterval(i);
@@ -176,6 +192,9 @@ export const AirspaceMap: React.FC<AirspaceMapProps> = ({ onAircraftSelect }) =>
           fLine = L.polyline(pts, { color: '#00d4ff', opacity: 0.35, weight: 1, dashArray: '3,5' }).addTo(map.current);
           friendlyPathLines.current.set(id, fLine);
         } else { fLine.setLatLngs(pts); }
+      } else {
+        friendlyPathLines.current.get(id)?.remove();
+        friendlyPathLines.current.delete(id);
       }
     });
     aircraftMarkers.current.forEach((_, id) => {
@@ -195,17 +214,17 @@ export const AirspaceMap: React.FC<AirspaceMapProps> = ({ onAircraftSelect }) =>
       const icon = createEnemyIcon(enemy.threatLevel, isDrone, heading);
       let marker = enemyMarkers.current.get(id);
       if (!marker) {
-        const popup = `<div style="font-family:monospace;font-size:11px;background:#0a0d18;color:#ff2244;padding:12px;border:1px solid #ff224450;border-radius:6px;min-width:170px">
-          <b style="font-size:13px">${enemy.enemyType || enemy.type}</b>
-          <hr style="border-color:#ff224430;margin:6px 0"/>
-          <div>⚠ Threat: <b>${enemy.threatLevel}</b></div>
-          <div>💨 Speed: ${Math.round(enemy.speed * 100)} kts</div>
-          <div>📡 Alt: ${Math.round(enemy.altitude).toLocaleString()} ft</div>
-          <div>📍 ${enemy.latitude.toFixed(3)}°N ${enemy.longitude.toFixed(3)}°E</div>
-          <hr style="border-color:#ff224430;margin:8px 0"/>
+        const popup = `<div style="font-family:monospace;font-size:11px;background:#0b121b;color:#e2e8f0;padding:10px 12px;border:1px solid rgba(244,63,94,0.45);border-radius:6px;min-width:180px">
+          <div style="font-size:12px;font-weight:700;color:#fb7185;letter-spacing:1px;margin-bottom:6px">HOSTILE // ${enemy.enemyType || enemy.type}</div>
+          <div style="border-top:1px solid rgba(148,163,184,0.16);padding-top:6px;display:grid;gap:3px;font-size:10px">
+            <div>THREAT: <b style="color:#fb7185">${enemy.threatLevel}</b></div>
+            <div>SPEED: ${Math.round(enemy.speed * 100)} KTS</div>
+            <div>ALTITUDE: ${Math.round(enemy.altitude).toLocaleString()} FT</div>
+            <div>POS: ${enemy.latitude.toFixed(3)}N, ${enemy.longitude.toFixed(3)}E</div>
+          </div>
           <button onclick="window.__trinetraTargetEnemy('${id}')"
-            style="width:100%;background:linear-gradient(135deg,#ff2244,#cc0022);color:#fff;border:none;padding:7px;border-radius:4px;cursor:pointer;font-family:monospace;font-size:11px;font-weight:700;letter-spacing:1px">
-            🎯 ENGAGE TARGET
+            style="width:100%;margin-top:8px;background:rgba(244,63,94,0.18);color:#fb7185;border:1px solid rgba(244,63,94,0.5);padding:6px;border-radius:4px;cursor:pointer;font-family:monospace;font-size:10px;font-weight:700;letter-spacing:1px">
+            ASSIGN INTERCEPT
           </button></div>`;
         marker = L.marker([enemy.latitude, enemy.longitude], { icon })
           .bindPopup(popup, { closeButton: true, className: 'enemy-popup' })
